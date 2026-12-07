@@ -191,7 +191,9 @@ REPLACE_REAL = os.replace
 class FalloDeDisco:
     """Sustituye os.replace y time.sleep registrando las llamadas."""
 
-    def __init__(self, fallos: int | None, error: type[OSError] = PermissionError):
+    def __init__(
+        self, fallos: int | None, error: type[OSError] = PermissionError
+    ) -> None:
         self.fallos = fallos  # None: falla siempre
         self.error = error
         self.llamadas = 0
