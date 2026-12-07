@@ -212,8 +212,8 @@ la fase roja. Los informes completos del QA están en `docs/qa/`.
 
 | Paso | Fecha | Resultado | Commit |
 |---|---|---|---|
-| 0. Preparación y decisiones previas | | Arnés de agentes, configuración y 34 decisiones funcionales en `docs/enunciado.md` | Inicio |
-| 1. Arquitecto v1 | | N criterios de aceptación, N tareas; 34 decisiones previas aplicadas; N dudas nuevas con suposición | Arquitecto v1 |
+| 0. Preparación y decisiones previas | 07/12/2026 | Arnés de agentes, configuración y 34 decisiones funcionales en `docs/enunciado.md` | Inicio |
+| 1. Arquitecto v1 | 07/12/2026 | 61 criterios de aceptación, 13 tareas; 34 decisiones previas aplicadas; 16 dudas nuevas (N-01 a N-16) con suposición; hoy() añadida al esqueleto de app/storage.py (N-05) | Arquitecto v1 |
 | 2. Arquitecto v2 | | Dudas nuevas revisadas por el humano (confirmadas o corregidas) y marcadas como resueltas | Arquitecto v2 |
 | 3. Entorno | | Python 3.13 (uv python pin 3.13); uv sync: N paquetes; uv.lock generado | Humano: entorno |
 | 4a. Cadena: tester | | N tests: N failed, 0 passed, 0 errores; existen las 4 pruebas de la rúbrica | Tester: fase roja |
