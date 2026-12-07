@@ -82,7 +82,7 @@ El detalle de cada campo, validación, código de respuesta y mensaje de error e
 │   │   ├── empleados.py     # endpoints de /empleados
 │   │   └── contratos.py     # endpoints de /empleados/{id}/contratos
 │   └── db/empleados.json    # datos de la API (se crea al primer guardado; no se versiona)
-├── tests/                   # conftest.py, test_empleados.py y test_contratos.py
+├── tests/                   # conftest.py, ayudas.py, test_empleados.py, test_contratos.py, test_almacenamiento.py y test_robustez.py
 ├── docs/
 │   ├── enunciado.md         # enunciado, rúbrica y decisiones del humano
 │   ├── flujo.md             # flujo de trabajo con agentes y registro de ejecución
@@ -90,7 +90,12 @@ El detalle de cada campo, validación, código de respuesta y mensaje de error e
 │   ├── tareas.md            # tareas de implementación en orden
 │   └── qa/                  # informes del QA, uno por vuelta
 ├── .claude/                 # subagentes (agents/) y permisos (settings.json)
+├── .python-version          # versión de Python del entorno (3.13, fijada con uv python pin)
+├── AGENTS.md                # reglas comunes de los agentes: stack, carpetas, comandos y orquestación
+├── CLAUDE.md                # importa AGENTS.md y añade notas para Claude Code
 ├── pyproject.toml           # dependencias y configuración de mypy y Ruff
+├── uv.lock                  # versiones exactas de las dependencias, para uv sync
+├── requirements.txt         # dependencias exportadas con uv export, para instalar con pip
 └── README.md                # este fichero
 ```
 
@@ -106,4 +111,4 @@ registro de ejecución están en `docs/flujo.md`.
 
 ## Repositorio
 
-Enlace: (pendiente)
+Enlace: https://github.com/josemanuelvela/directorio-empleados-contratos-fastapi
