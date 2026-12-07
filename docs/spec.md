@@ -1,7 +1,7 @@
 # Especificación: directorio de empleados y contratos
 
-Versión 2 (arquitecto v2): aplica las decisiones del humano sobre las dudas N-01 a N-16 de la
-versión 1. Fuente: `docs/enunciado.md`, incluidas la rúbrica y las 34 «Decisiones del humano» (aquí,
+Versión 3 (arquitecto v3): aplica las decisiones del humano sobre las dudas N-17 y N-18 de la
+versión 2 (la versión 2 aplicó las de N-01 a N-16 de la versión 1). Fuente: `docs/enunciado.md`, incluidas la rúbrica y las 34 «Decisiones del humano» (aquí,
 **D-01** a **D-34**). Esta spec es la fuente de verdad para los tests y el código.
 
 ## 1. Objetivo
@@ -191,11 +191,14 @@ Son exactamente los 7 del enunciado. En todas las rutas, `{id}` es el `id` enter
   crea al primer guardado. Si existe pero está **corrupto**, la app falla al arrancar con un
   `RuntimeError` cuyo mensaje contiene la palabra `corrupto` y la ruta del fichero (el resto del
   texto es libre), y **no lo modifica** (D-17). El fichero está corrupto si se cumple cualquiera de
-  estas condiciones (N-10):
+  estas condiciones (N-10, N-18):
   1. no se puede decodificar como UTF-8 o no es JSON válido (incluido un fichero vacío);
   2. no es un objeto con las claves `empleados` y `contratos`, ambas listas;
-  3. algún elemento no valida con su modelo de salida (`Empleado` o `Contrato`), que no aplica las
-     reglas de `fecha_fin` de D-01, propias de la entrada (N-18);
+  3. algún elemento no valida con su modelo de salida (`Empleado` o `Contrato`), o algún contrato
+     incumple las reglas de `fecha_fin` de RN-10 (D-01), las mismas que se exigen en el alta: es
+     `temporal` o `prácticas` y no tiene `fecha_fin` (la clave falta o vale `null`), o tiene
+     `fecha_fin` anterior a `fecha_inicio`, sea del `tipo` que sea (N-18). Un contrato cuya
+     `fecha_fin` es igual a su `fecha_inicio` es válido;
   4. rompe los invariantes de la API: dos empleados con el mismo `id`; dos contratos con el mismo
      `id_contrato`; dos empleados con el mismo email, comparando los emails normalizados pasados a
      minúsculas como en RN-04 (también si alguno está dado de baja); o un contrato cuyo
@@ -521,21 +524,29 @@ la petición. Los cuerpos se envían como texto JSON literal (sección 7).
 - **CA-61.** Con `os.replace` lanzando siempre `OSError("disco lleno")`: `POST /empleados` →
   **500** `{"detail": "No se pudieron guardar los datos"}`; `os.replace` se llamó una sola vez y
   `time.sleep` ninguna; `GET /empleados` → `[]`; la carpeta queda vacía.
-- **CA-62 (fichero que rompe los invariantes).** Con
+- **CA-62 (fichero que rompe los invariantes o las reglas de `fecha_fin`).** Con
   `E1 = {"id": 1, "nombre": "Ana", "email": "ana@empresa.com", "cargo": "analista", "activo": true}`,
   `E2 = {"id": 2, "nombre": "Luis", "email": "luis@empresa.com", "cargo": "soporte", "activo": true}` y
   `C1 = {"id_contrato": 1, "id_empleado": 1, "fecha_inicio": "2024-01-01", "fecha_fin": null, "salario_anual": 30000.0, "tipo": "indefinido"}`
-  (cada uno válido con su modelo), y `RUTA_DATOS` conteniendo antes de arrancar cada uno de estos
-  ficheros:
+  (cada uno válido con su modelo y, `C1`, con las reglas de `fecha_fin`), y `RUTA_DATOS`
+  conteniendo antes de arrancar cada uno de estos ficheros:
   (a) `{"empleados": [E1, <E2 con "id": 1>], "contratos": []}` (ids de empleado repetidos);
   (b) `{"empleados": [E1, <E2 con "email": "ANA@empresa.com" y "activo": false>], "contratos": []}`
   (email repetido sin distinguir mayúsculas, con uno de los dos de baja);
   (c) `{"empleados": [E1], "contratos": [C1, C1]}` (`id_contrato` repetidos);
   (d) `{"empleados": [E1], "contratos": [<C1 con "id_empleado": 2>]}` (contrato de un empleado que
-  no existe):
+  no existe);
+  (e) `{"empleados": [E1], "contratos": [<C1 con "tipo": "temporal">]}` (`temporal` con
+  `"fecha_fin": null`);
+  (f) `{"empleados": [E1], "contratos": [<C1 con "tipo": "prácticas" y sin la clave "fecha_fin">]}`
+  (`prácticas` sin `fecha_fin`);
+  (g) `{"empleados": [E1], "contratos": [<C1 con "fecha_inicio": "2024-06-01" y "fecha_fin": "2024-05-31">]}`
+  (`fecha_fin` anterior a `fecha_inicio`, en un `indefinido`):
   entrar en `with TestClient(app)` lanza `RuntimeError` cuyo mensaje contiene `corrupto`, y los
-  bytes del fichero no cambian. En cambio, con `{"empleados": [E1, E2], "contratos": [C1]}` entrar
-  en `with TestClient(app)` no lanza ninguna excepción.
+  bytes del fichero no cambian. En cambio, con `{"empleados": [E1, E2], "contratos": [C1]}` y con
+  `{"empleados": [E1], "contratos": [<C1 con "tipo": "temporal" y "fecha_fin": "2024-01-01">]}`
+  (`temporal` que termina el mismo día en que empieza) entrar en `with TestClient(app)` no lanza
+  ninguna excepción.
 - **CA-63 (lecturas en exclusión mutua).** Preparación de cada caso, con objetos nuevos:
   `storage.CERROJO` sustituido por un cerrojo espía que envuelve un `threading.Lock` real: su
   `__enter__`, **antes** de adquirir el real, activa un `threading.Event` `lector_esperando` si el
@@ -608,7 +619,7 @@ sin existir).
 | D-14 | ¿Valores exactos de los enums? | Los del enunciado, en minúsculas; `prácticas` con tilde; otro valor → 422 | Sección 4, CA-04, CA-05, CA-33, CA-34 |
 | D-15 | ¿Contratos solapados? | Permitidos, no se comprueba | RN-10, CA-39, sección 9 |
 | D-16 | ¿Orden de los listados? | Por `id` y por `id_contrato` ascendentes | RN-12, CA-02, CA-43, CA-52 |
-| D-17 | ¿Fichero inexistente o corrupto al arrancar? | Inexistente: datos vacíos, se crea al primer guardado. Corrupto (definido en RN-14, N-10): error al arrancar sin sobrescribirlo | RN-14, CA-10, CA-57, CA-62 |
+| D-17 | ¿Fichero inexistente o corrupto al arrancar? | Inexistente: datos vacíos, se crea al primer guardado. Corrupto (definido en RN-14, N-10 y N-18): error al arrancar sin sobrescribirlo | RN-14, CA-10, CA-57, CA-62 |
 | D-18 | ¿Qué devuelve el `POST` de contratos? | 201 con el contrato, incluidos `id_contrato` e `id_empleado` | CA-30 |
 | D-19 | ¿Mensaje del 404? | `Empleado no encontrado` en los cinco endpoints con `{id}` | 3.3, CA-12, CA-16, CA-27, CA-40, CA-45 |
 | D-20 | ¿El detalle incluye contratos? | No | 3.1, CA-11 |
@@ -648,12 +659,18 @@ sin existir).
 | N-15 | D-30/D-33 dicen «cualquier campo del cuerpo». ¿Incluye campos desconocidos? | Confirmada | No: «campo» es un campo del modelo. Los desconocidos se ignoran (D-34) aunque traigan `NaN` o sustitutos, y el alta es válida (RN-21, CA-56). |
 | N-16 | ¿Falta alguna dependencia en `pyproject.toml`? | Confirmada | No: `threading`, `os`, `time`, `json` y `tempfile` son de la biblioteca estándar, y `httpx` (para `TestClient`) ya está en el grupo `dev`. |
 
-### 10.3 Dudas nuevas de la versión 2 (suposición tomada; pendientes de revisión humana)
+### 10.3 Dudas de la versión 2, resueltas por el humano (aplicadas en la versión 3)
+
+| N | Pregunta | Resolución del humano | Decisión aplicada |
+|---|---|---|---|
+| N-17 | N-11: ¿`cargar()` y `guardar()` toman también el cerrojo? | Confirmada | No. `cargar()` se ejecuta en el lifespan, antes de atender peticiones, y `guardar()` siempre la llama un endpoint que ya tiene el cerrojo; como `threading.Lock` no es reentrante, tomarlo dentro de `guardar()` bloquearía la petición para siempre. Se mantiene lo que ya decían RN-18 y T-02. |
+| N-18 | N-10: ¿cuenta como corrupto un contrato del fichero que incumple las reglas de `fecha_fin` de D-01 (`temporal` o `prácticas` sin `fecha_fin`, o `fecha_fin < fecha_inicio`)? | **Corregida** | Sí, por coherencia con N-10: el fichero no puede contener nada que la API no habría guardado. La v2 suponía que no. Un contrato `temporal` o `prácticas` sin `fecha_fin` (la clave falta o vale `null`), o con `fecha_fin` anterior a `fecha_inicio` (de cualquier `tipo`), hace que el fichero esté corrupto y recibe el mismo tratamiento (D-17): `RuntimeError` con `corrupto` y la ruta, y el fichero no se modifica. Una `fecha_fin` igual a `fecha_inicio` es válida, como en el alta. Aplicada en RN-14 (condición 3), CA-62 (casos e, f y g, y un caso válido nuevo) y T-02. |
+
+### 10.4 Dudas nuevas de la versión 3 (suposición tomada; pendientes de revisión humana)
 
 | N | Pregunta que haría | Suposición mientras tanto (la opción más simple) |
 |---|---|---|
-| N-17 | N-11: ¿`cargar()` y `guardar()` toman también el cerrojo? | No. `cargar()` se ejecuta en el lifespan, antes de atender peticiones, y `guardar()` siempre la llama un endpoint que ya tiene el cerrojo; como `threading.Lock` no es reentrante, tomarlo dentro de `guardar()` bloquearía la petición para siempre (RN-18). |
-| N-18 | N-10: ¿cuenta como corrupto un contrato del fichero que incumple las reglas de `fecha_fin` de D-01 (`temporal` o `prácticas` sin `fecha_fin`, o `fecha_fin < fecha_inicio`)? | No: solo los cuatro invariantes que enumera el humano en N-10 y la validación campo a campo del modelo de salida `Contrato`, que no repite las reglas cruzadas de D-01 (son de `ContratoCrear`). Sin CA propio. |
+| N-19 | N-18 da como criterio que «el fichero no puede contener nada que la API no habría guardado». Al pie de la letra, también estaría corrupto un elemento con claves que la API no escribe (por ejemplo, `"extra": 1` en un empleado) o al que le falta una clave que la API siempre escribe (por ejemplo, un `indefinido` sin la clave `fecha_fin`, cuando la API escribe `"fecha_fin": null`). ¿Lo están? | No: solo está corrupto lo que enumera RN-14. Al validar cada elemento con su modelo de salida se aplica el comportamiento por defecto de Pydantic v2 (D-34). Las claves desconocidas se ignoran y desaparecen en el siguiente guardado. Una clave que falta toma el valor por defecto de su campo si lo tiene (`fecha_fin` de `Contrato` vale `null`; en un `temporal` o `prácticas` eso lo deja corrupto por la condición 3, CA-62 (f)); si no lo tiene, el elemento no valida (condición 3). Sin CA propio. |
 
 ## 11. Trazabilidad con la rúbrica
 

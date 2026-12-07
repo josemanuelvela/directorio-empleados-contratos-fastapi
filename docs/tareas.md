@@ -1,6 +1,6 @@
 # Tareas de implementación
 
-Derivadas de `docs/spec.md` (v2). Se implementan **en este orden**: cada tarea solo depende de las
+Derivadas de `docs/spec.md` (v3). Se implementan **en este orden**: cada tarea solo depende de las
 anteriores. «Hecho cuando» incluye siempre que los tests de las tareas anteriores sigan en verde.
 
 Notas comunes a todas las tareas:
@@ -32,16 +32,20 @@ Notas comunes a todas las tareas:
 
 - **Qué:** implementar en `app/storage.py` los almacenes `empleados: list[Empleado]` y
   `contratos: list[Contrato]`; `cargar()`, que los vacía y rellena **en el sitio** desde
-  `RUTA_DATOS` validando cada elemento con su modelo (fichero inexistente → almacenes vacíos;
-  fichero corrupto según RN-14, incluidos los invariantes —ids de empleado, `id_contrato` o emails
-  repetidos, y contratos de un empleado que no existe— → `RuntimeError` con `corrupto` y la ruta,
-  sin tocar el fichero); y `guardar()`, que escribe
+  `RUTA_DATOS` validando cada elemento con su modelo de salida y cada contrato con las reglas de
+  `fecha_fin` de RN-10, las mismas que aplica `ContratoCrear` en T-01 (mejor reutilizar esa
+  validación que duplicarla). Fichero inexistente → almacenes vacíos. Fichero corrupto según RN-14
+  → `RuntimeError` con `corrupto` y la ruta, sin tocar el fichero; incluye los contratos
+  `temporal` o `prácticas` sin `fecha_fin` (clave ausente o `null`) o con `fecha_fin` anterior a
+  `fecha_inicio` (N-18), y los invariantes: ids de empleado, `id_contrato` o emails repetidos, y
+  contratos de un empleado que no existe. `guardar()` escribe
   `{"empleados": [...], "contratos": [...]}` con `model_dump(mode="json")`, `ensure_ascii=False` e
   `indent=2` en UTF-8, en un temporal de la misma carpeta (creándola si falta) que sustituye al
-  definitivo con `os.replace`. Ni `cargar()` ni `guardar()` toman el cerrojo (RN-18). Registrar en
+  definitivo con `os.replace`. Ni `cargar()` ni `guardar()` toman el cerrojo (RN-18, N-17). Registrar en
   `app/main.py` un lifespan que llama a `cargar()` antes del `yield` (y nada después). `hoy()` y
   `CERROJO` ya existen: no se tocan.
-- **Ficheros:** `app/storage.py`, `app/main.py`.
+- **Ficheros:** `app/storage.py`, `app/main.py` y, si la comprobación de `fecha_fin` reutiliza la
+  validación de T-01, `app/models.py`.
 - **Criterios:** CA-57, CA-62.
 - **Hecho cuando:** pasan los tests de CA-57 y CA-62, y `mypy app` y `ruff check app` no dan
   errores.
