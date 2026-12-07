@@ -67,11 +67,12 @@ def sin(base: dict[str, Any], clave: str) -> dict[str, Any]:
 
 
 def comprobar_arranque_corrupto(ruta: Path, contenido: bytes) -> None:
-    """Comprueba que arrancar con ese contenido falla y no toca el fichero."""
+    """Comprueba que arrancar con ese contenido falla citando la ruta y no lo toca."""
     ruta.write_bytes(contenido)
-    with pytest.raises(RuntimeError, match="corrupto"):
+    with pytest.raises(RuntimeError, match="corrupto") as error:
         with TestClient(app):
             pass
+    assert str(ruta) in str(error.value)
     assert ruta.read_bytes() == contenido
 
 

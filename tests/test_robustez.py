@@ -117,7 +117,6 @@ def test_salario_no_finito_da_422(
 @pytest.mark.parametrize(
     ("metodo", "url", "texto"),
     [
-        ("POST", "/empleados", empleado_json(nombre="NaN")),
         ("POST", "/empleados", empleado_json(email="Infinity")),
         ("POST", "/empleados", empleado_json(cargo="-Infinity")),
         ("POST", "/empleados", "NaN"),
@@ -127,7 +126,6 @@ def test_salario_no_finito_da_422(
         ("POST", "/empleados/1/contratos", contrato_json(tipo="Infinity")),
     ],
     ids=[
-        "nombre_nan",
         "email_infinito",
         "cargo_menos_infinito",
         "cuerpo_nan",
@@ -143,11 +141,19 @@ def test_valores_no_finitos_dan_422_serializable(
     # CA-54
     preparar_si_hace_falta(client, url)
     antes = estado(client)
-    errores = comprobar_422_serializable(enviar_json(client, metodo, url, texto))
-    if texto == empleado_json(nombre="NaN"):
-        assert any(
-            e["loc"] == ["body", "nombre"] and e.get("input") == "NaN" for e in errores
-        )
+    comprobar_422_serializable(enviar_json(client, metodo, url, texto))
+    assert estado(client) == antes
+
+
+def test_nombre_nan_informa_el_input_como_texto(client: TestClient) -> None:
+    # CA-54
+    antes = estado(client)
+    errores = comprobar_422_serializable(
+        enviar_json(client, "POST", "/empleados", empleado_json(nombre="NaN"))
+    )
+    assert any(
+        e["loc"] == ["body", "nombre"] and e.get("input") == "NaN" for e in errores
+    )
     assert estado(client) == antes
 
 
