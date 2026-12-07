@@ -1,7 +1,8 @@
 # Especificación: directorio de empleados y contratos
 
-Versión 1 (arquitecto v1). Fuente: `docs/enunciado.md`, incluidas la rúbrica y las 34 «Decisiones
-del humano» (aquí, **D-01** a **D-34**). Esta spec es la fuente de verdad para los tests y el código.
+Versión 2 (arquitecto v2): aplica las decisiones del humano sobre las dudas N-01 a N-16 de la
+versión 1. Fuente: `docs/enunciado.md`, incluidas la rúbrica y las 34 «Decisiones del humano» (aquí,
+**D-01** a **D-34**). Esta spec es la fuente de verdad para los tests y el código.
 
 ## 1. Objetivo
 
@@ -92,8 +93,9 @@ La salida tiene **exactamente** estos seis campos (no hay campo `vencido`).
 | M-500 | 500 | `No se pudieron guardar los datos` | Los cuatro endpoints que escriben (RN-17) |
 | M-422-1 | 422 | `fecha_fin es obligatoria en contratos temporales y de prácticas` | `POST /empleados/{id}/contratos` |
 | M-422-2 | 422 | `fecha_fin debe ser igual o posterior a fecha_inicio` | `POST /empleados/{id}/contratos` |
+| M-400 | 400 | `There was an error parsing the body` | `POST /empleados`, `PUT /empleados/{id}` y `POST /empleados/{id}/contratos`, con un cuerpo enviado como `application/json` que no es UTF-8 válido. Lo genera FastAPI por defecto; el código no lo escribe (RN-19, N-14) |
 
-- 404, 409 y 500: cuerpo `{"detail": "<mensaje exacto>"}`.
+- 400, 404, 409 y 500: cuerpo `{"detail": "<mensaje exacto>"}`.
 - 422: formato por defecto de FastAPI, `{"detail": [<error>, ...]}`, donde cada error es un objeto
   con al menos `type`, `loc` y `msg` (y normalmente `input` y `ctx`). M-422-1 y M-422-2 aparecen
   **dentro** del `msg` de un error, precedidos por el prefijo que añade Pydantic (`"Value error, "`):
@@ -119,12 +121,12 @@ Son exactamente los 7 del enunciado. En todas las rutas, `{id}` es el `id` enter
 
 | Método | Ruta | Parámetros | Respuesta correcta | Errores |
 |---|---|---|---|---|
-| `POST` | `/empleados` | body: `EmpleadoCrear` | **201** + `Empleado` (`activo: true`) | 422 validación · 409 M-409-EMAIL · 500 M-500 |
+| `POST` | `/empleados` | body: `EmpleadoCrear` | **201** + `Empleado` (`activo: true`) | 422 validación · 400 M-400 · 409 M-409-EMAIL · 500 M-500 |
 | `GET` | `/empleados` | query: `cargo` (`Cargo`, opcional), `activo` (booleano, opcional) | **200** + lista de `Empleado` ordenada por `id` | 422 si `cargo` no está en el enum o `activo` no es booleano |
 | `GET` | `/empleados/{id}` | path: `id` (entero) | **200** + `Empleado` | 422 `id` no entero · 404 M-404 |
-| `PUT` | `/empleados/{id}` | path: `id`; body: `EmpleadoActualizar` | **200** + `Empleado` actualizado | 422 · 404 M-404 · 409 M-409-EMAIL · 500 M-500 |
+| `PUT` | `/empleados/{id}` | path: `id`; body: `EmpleadoActualizar` | **200** + `Empleado` actualizado | 422 · 400 M-400 · 404 M-404 · 409 M-409-EMAIL · 500 M-500 |
 | `DELETE` | `/empleados/{id}` | path: `id` | **200** + `Empleado` con `activo: false` | 422 · 404 M-404 · 500 M-500 |
-| `POST` | `/empleados/{id}/contratos` | path: `id`; body: `ContratoCrear` | **201** + `Contrato` | 422 · 404 M-404 · 409 M-409-BAJA · 500 M-500 |
+| `POST` | `/empleados/{id}/contratos` | path: `id`; body: `ContratoCrear` | **201** + `Contrato` | 422 · 400 M-400 · 404 M-404 · 409 M-409-BAJA · 500 M-500 |
 | `GET` | `/empleados/{id}/contratos` | path: `id`; query: `vencidos` (booleano, opcional) | **200** + lista de `Contrato` del empleado ordenada por `id_contrato` | 422 · 404 M-404 |
 
 - Un `{id}` que no es un entero (`/empleados/abc`, `/empleados/1.5`) da **422**; un entero que no
@@ -132,6 +134,8 @@ Son exactamente los 7 del enunciado. En todas las rutas, `{id}` es el `id` enter
 - Los listados son una **lista JSON directa** (`[...]`), sin envoltorio ni paginación (D-21).
 - Los booleanos de query aceptan lo que acepta FastAPI por defecto (`true`/`false`, `1`/`0`…);
   cualquier otro texto da 422.
+- Un cuerpo que no es UTF-8 válido da **422** si se envía como `text/plain` o
+  `application/octet-stream`, y **400** M-400 si se envía como `application/json` (RN-19).
 
 ## 6. Reglas de negocio
 
@@ -184,9 +188,18 @@ Son exactamente los 7 del enunciado. En todas las rutas, `{id}` es el `id` enter
   (lifespan) y se guarda tras **cada** operación de escritura (`POST /empleados`, `PUT`, `DELETE`
   —también si se repite— y `POST` de contratos). Las lecturas nunca escriben. Si el fichero **no
   existe** al arrancar, se empieza con los datos vacíos y el fichero (y su carpeta, si falta) se
-  crea al primer guardado. Si existe pero está **corrupto** (N-10), la app falla al arrancar con un
-  `RuntimeError` cuyo mensaje contiene la palabra `corrupto` y la ruta del fichero, y **no lo
-  modifica** (D-17).
+  crea al primer guardado. Si existe pero está **corrupto**, la app falla al arrancar con un
+  `RuntimeError` cuyo mensaje contiene la palabra `corrupto` y la ruta del fichero (el resto del
+  texto es libre), y **no lo modifica** (D-17). El fichero está corrupto si se cumple cualquiera de
+  estas condiciones (N-10):
+  1. no se puede decodificar como UTF-8 o no es JSON válido (incluido un fichero vacío);
+  2. no es un objeto con las claves `empleados` y `contratos`, ambas listas;
+  3. algún elemento no valida con su modelo de salida (`Empleado` o `Contrato`), que no aplica las
+     reglas de `fecha_fin` de D-01, propias de la entrada (N-18);
+  4. rompe los invariantes de la API: dos empleados con el mismo `id`; dos contratos con el mismo
+     `id_contrato`; dos empleados con el mismo email, comparando los emails normalizados pasados a
+     minúsculas como en RN-04 (también si alguno está dado de baja); o un contrato cuyo
+     `id_empleado` no es el `id` de ningún empleado del fichero.
 - **RN-15. Guardado atómico.** Se escribe el contenido completo en un fichero temporal de la
   **misma carpeta** y se sustituye el definitivo con `os.replace`. Si el guardado falla por
   cualquier motivo, el temporal se borra: nunca queda en la carpeta más que `empleados.json` (D-27).
@@ -198,20 +211,40 @@ Son exactamente los 7 del enunciado. En todas las rutas, `{id}` es el `id` enter
   otro `OSError`), se **deshace el cambio en memoria** (el estado queda como antes de la petición),
   el fichero queda como estaba y la API responde **500** M-500. Es una respuesta controlada, no
   una excepción sin capturar (D-32, N-06, N-07).
-- **RN-18. Exclusión mutua.** Cada operación de escritura completa —las comprobaciones que
-  dependen del estado (existencia, empleado activo, email libre, siguiente id), el cambio en
-  memoria, el guardado y, si falla, la vuelta atrás— se ejecuta en exclusión mutua con un único
-  cerrojo del proceso. Así, ninguna combinación de peticiones simultáneas corrompe el fichero,
-  repite ids ni deja pasar dos altas con el mismo email. Las lecturas no toman el cerrojo (D-27,
-  N-11, N-12).
+- **RN-18. Exclusión mutua.** Hay un único cerrojo del proceso, `storage.CERROJO`
+  (`threading.Lock`), que se toma siempre con `with storage.CERROJO:` y una sola vez por petición
+  (no es reentrante).
+  - **Escrituras.** Cada operación de escritura completa —las comprobaciones que dependen del
+    estado (existencia, empleado activo, email libre, siguiente id), el cambio en memoria, el
+    guardado y, si falla, la vuelta atrás— se ejecuta con el cerrojo tomado. Así, ninguna
+    combinación de peticiones simultáneas corrompe el fichero, repite ids ni deja pasar dos altas
+    con el mismo email (D-27).
+  - **Lecturas.** Los tres `GET` también toman el cerrojo durante todo lo que consulta el estado
+    (existencia del empleado, filtros y orden) y construyen su respuesta con **copias** de los
+    modelos (por ejemplo, con `model_copy()`) hechas con el cerrojo tomado; la serialización de la
+    respuesta ocurre después, sobre esas copias. Así, un `GET` simultáneo a una escritura nunca ve
+    un cambio que después se deshace (RN-17, D-32, N-11).
+  - `cargar()` y `guardar()` no toman el cerrojo (N-17).
+  - La exclusión mutua es dentro de un proceso: con varios procesos o *workers* no se garantiza
+    (N-12).
+  - Se comprueba con CA-58 (escrituras) y CA-63 (lecturas). Que las respuestas se construyan con
+    copias no se puede comprobar por HTTP de forma determinista: queda como regla y la revisa el QA
+    en el código.
 - **RN-19. Respuestas 422 siempre serializables.** El manejador de errores de validación de la
   petición devuelve 422 con el formato habitual (`{"detail": [...]}`, la lista que daría FastAPI),
   pero recorre recursivamente los errores (listas, valores **y claves** de diccionarios, incluidos
   `input`, `msg` y `ctx`) y sustituye: los `float` no finitos por el texto `"NaN"`, `"Infinity"` o
-  `"-Infinity"`; y cualquier cadena que no se pueda codificar en UTF-8 por su versión con escapes
+  `"-Infinity"`; cualquier cadena que no se pueda codificar en UTF-8 por su versión con escapes
   (equivalente a `encode("utf-8", "backslashreplace").decode("utf-8")`: el sustituto U+D800 pasa a
-  ser el texto de seis caracteres `\ud800`). Ninguna entrada del cliente provoca un 500 (D-30,
-  D-33, N-14).
+  ser el texto de seis caracteres `\ud800`); y los valores `bytes` por su texto decodificado como
+  UTF-8 con `backslashreplace` (equivalente a `decode("utf-8", "backslashreplace")`: los bytes
+  `b"\xc3\x28"` pasan a ser el texto de cinco caracteres `\xc3(`). Ninguna entrada del cliente
+  provoca un 500 (D-30, D-33, N-14).
+  - Un cuerpo que no es UTF-8 válido enviado como `text/plain` o `application/octet-stream` no se
+    interpreta como JSON: llega a la validación como `bytes` y da **422** gracias a esta regla.
+  - El mismo cuerpo enviado como `application/json` da **400** M-400
+    (`{"detail": "There was an error parsing the body"}`): es el comportamiento por defecto de
+    FastAPI (comprobado con FastAPI 0.165.2) y el código no lo cambia (D-34).
 - **RN-20. Texto representable.** `nombre` y `email` deben poder codificarse en UTF-8: un sustituto
   Unicode suelto da 422 y no se guarda nada. En `cargo` y `tipo`, un valor así no está en el enum y
   también da 422 (D-33).
@@ -233,8 +266,8 @@ Son exactamente los 7 del enunciado. En todas las rutas, `{id}` es el `id` enter
   memoria y los rellena desde el fichero; se guardan con `guardar()` tras cada cambio.
 - Los tests usan `with TestClient(app) as client:`; sin `with` no se ejecuta el lifespan. Un
   reinicio se simula con dos bloques `with TestClient(app)` sucesivos y el mismo `RUTA_DATOS`.
-- **Fichero corrupto:** al entrar en `with TestClient(app)` se lanza `RuntimeError` con `corrupto`
-  en el mensaje: `pytest.raises(RuntimeError, match="corrupto")`.
+- **Fichero corrupto (CA-57, CA-62):** al entrar en `with TestClient(app)` se lanza `RuntimeError`
+  con `corrupto` en el mensaje: `pytest.raises(RuntimeError, match="corrupto")`.
 - **Fijar «hoy»:** `app/storage.py` define `hoy() -> date` (ya está en el esqueleto). El código lo
   llama siempre como `storage.hoy()` (nunca `from app.storage import hoy`), así que los tests lo
   fijan con `monkeypatch.setattr(storage, "hoy", lambda: date(2030, 6, 15))`.
@@ -245,8 +278,16 @@ Son exactamente los 7 del enunciado. En todas las rutas, `{id}` es el `id` enter
 - **Cuerpos con `NaN`, infinitos o sustitutos:** se envían como texto JSON literal:
   `client.post(url, content='{"salario_anual": NaN, ...}', headers={"Content-Type": "application/json"})`.
   El sustituto se escribe como el escape JSON `\ud800` (en Python, `"\\ud800"` dentro del texto).
+- **Cuerpos que no son UTF-8 (CA-64, CA-65):** se envían como bytes con la cabecera explícita:
+  `client.post(url, content=b"\xc3\x28", headers={"Content-Type": "text/plain"})` (o
+  `application/octet-stream`, o `application/json`).
 - **Concurrencia:** varias peticiones simultáneas con el mismo `client` desde hilos
   (`concurrent.futures.ThreadPoolExecutor`) dentro del bloque `with`.
+- **Cerrojo (CA-63):** `app/storage.py` define `CERROJO = threading.Lock()` (ya está en el
+  esqueleto). El código lo toma siempre con `with storage.CERROJO:` (nunca
+  `from app.storage import CERROJO` ni `acquire()`/`release()` sueltos), así que los tests lo
+  sustituyen con `monkeypatch.setattr(storage, "CERROJO", espia)`, donde `espia` solo necesita
+  `__enter__` y `__exit__`.
 - Los query params booleanos se envían como texto (`params={"activo": "false"}`).
 - **Emails de prueba** con el dominio `empresa.com` y en minúsculas (salvo donde un CA pide
   mayúsculas). `EmailStr` rechaza dominios de uso especial como `.test`, `.local` o `localhost`.
@@ -480,6 +521,53 @@ la petición. Los cuerpos se envían como texto JSON literal (sección 7).
 - **CA-61.** Con `os.replace` lanzando siempre `OSError("disco lleno")`: `POST /empleados` →
   **500** `{"detail": "No se pudieron guardar los datos"}`; `os.replace` se llamó una sola vez y
   `time.sleep` ninguna; `GET /empleados` → `[]`; la carpeta queda vacía.
+- **CA-62 (fichero que rompe los invariantes).** Con
+  `E1 = {"id": 1, "nombre": "Ana", "email": "ana@empresa.com", "cargo": "analista", "activo": true}`,
+  `E2 = {"id": 2, "nombre": "Luis", "email": "luis@empresa.com", "cargo": "soporte", "activo": true}` y
+  `C1 = {"id_contrato": 1, "id_empleado": 1, "fecha_inicio": "2024-01-01", "fecha_fin": null, "salario_anual": 30000.0, "tipo": "indefinido"}`
+  (cada uno válido con su modelo), y `RUTA_DATOS` conteniendo antes de arrancar cada uno de estos
+  ficheros:
+  (a) `{"empleados": [E1, <E2 con "id": 1>], "contratos": []}` (ids de empleado repetidos);
+  (b) `{"empleados": [E1, <E2 con "email": "ANA@empresa.com" y "activo": false>], "contratos": []}`
+  (email repetido sin distinguir mayúsculas, con uno de los dos de baja);
+  (c) `{"empleados": [E1], "contratos": [C1, C1]}` (`id_contrato` repetidos);
+  (d) `{"empleados": [E1], "contratos": [<C1 con "id_empleado": 2>]}` (contrato de un empleado que
+  no existe):
+  entrar en `with TestClient(app)` lanza `RuntimeError` cuyo mensaje contiene `corrupto`, y los
+  bytes del fichero no cambian. En cambio, con `{"empleados": [E1, E2], "contratos": [C1]}` entrar
+  en `with TestClient(app)` no lanza ninguna excepción.
+- **CA-63 (lecturas en exclusión mutua).** Preparación de cada caso, con objetos nuevos:
+  `storage.CERROJO` sustituido por un cerrojo espía que envuelve un `threading.Lock` real: su
+  `__enter__`, **antes** de adquirir el real, activa un `threading.Event` `lector_esperando` si el
+  real ya está tomado (`locked()`); su `__exit__` lo libera sin suprimir excepciones. `os.replace`
+  sustituido por una función que activa un `threading.Event` `escritor_dentro`, espera a
+  `lector_esperando` (como máximo 5 s) y lanza `OSError("disco lleno")`. Desarrollo: se lanza la
+  escritura en un hilo, se espera a `escritor_dentro` (como máximo 5 s) y entonces se lanza la
+  lectura en otro hilo. Resultado: la escritura → **500**
+  `{"detail": "No se pudieron guardar los datos"}`; la lectura → **200** con el estado anterior a
+  la escritura; y `lector_esperando` está activado (la lectura esperó al cerrojo mientras la
+  escritura lo tenía). Los tiempos máximos son solo una red de seguridad: con una implementación
+  correcta no se agotan. En (b) y (c), el empleado 1 (`EMPLEADO`) se crea **antes** de las
+  sustituciones:
+  (a) `POST /empleados` con `EMPLEADO` y `GET /empleados` → `[]`;
+  (b) `DELETE /empleados/1` y `GET /empleados/1` → empleado con `activo` `true`;
+  (c) `POST /empleados/1/contratos` con `CONTRATO` y `GET /empleados/1/contratos` → `[]`.
+
+### J. Cuerpos que no son UTF-8
+
+El cuerpo es siempre los bytes `b"\xc3\x28"` (UTF-8 no válido), enviados como indica la sección 7.
+En los casos de `PUT` y de contratos, el empleado 1 (`EMPLEADO`) existe antes de la petición. Ningún
+caso responde 500 ni guarda nada: el empleado 1 no cambia y el fichero conserva sus bytes (o sigue
+sin existir).
+
+- **CA-64.** `POST /empleados`, `PUT /empleados/1` y `POST /empleados/1/contratos`, cada uno con
+  `Content-Type: text/plain` y con `Content-Type: application/octet-stream` → **422**; la respuesta
+  es JSON válido, `detail` es una lista de objetos con `type`, `loc` y `msg`, y algún error tiene
+  `input` igual al texto de cinco caracteres `\xc3(` (en Python, `"\\xc3("`): los bytes convertidos
+  según RN-19.
+- **CA-65.** Los mismos tres endpoints con `Content-Type: application/json` → **400**
+  `{"detail": "There was an error parsing the body"}` (M-400, comportamiento por defecto de
+  FastAPI).
 
 ## 9. Fuera de alcance
 
@@ -495,8 +583,6 @@ la petición. Los cuerpos se envían como texto JSON literal (sección 7).
 - Base de datos u otro almacenamiento; varios procesos o *workers* escribiendo en el mismo fichero
   (la exclusión mutua es dentro de un proceso, N-12); durabilidad ante cortes de corriente (`fsync`);
   copias de seguridad y versionado del formato del fichero.
-- Comprobar la coherencia interna del fichero al cargar (ids o emails repetidos, contratos de
-  empleados inexistentes) (N-10).
 - Traducir los mensajes de validación de Pydantic, que quedan en inglés.
 - Logging, métricas, Docker y despliegue.
 
@@ -522,7 +608,7 @@ la petición. Los cuerpos se envían como texto JSON literal (sección 7).
 | D-14 | ¿Valores exactos de los enums? | Los del enunciado, en minúsculas; `prácticas` con tilde; otro valor → 422 | Sección 4, CA-04, CA-05, CA-33, CA-34 |
 | D-15 | ¿Contratos solapados? | Permitidos, no se comprueba | RN-10, CA-39, sección 9 |
 | D-16 | ¿Orden de los listados? | Por `id` y por `id_contrato` ascendentes | RN-12, CA-02, CA-43, CA-52 |
-| D-17 | ¿Fichero inexistente o corrupto al arrancar? | Inexistente: datos vacíos, se crea al primer guardado. Corrupto: error al arrancar sin sobrescribirlo | RN-14, CA-10, CA-57 |
+| D-17 | ¿Fichero inexistente o corrupto al arrancar? | Inexistente: datos vacíos, se crea al primer guardado. Corrupto (definido en RN-14, N-10): error al arrancar sin sobrescribirlo | RN-14, CA-10, CA-57, CA-62 |
 | D-18 | ¿Qué devuelve el `POST` de contratos? | 201 con el contrato, incluidos `id_contrato` e `id_empleado` | CA-30 |
 | D-19 | ¿Mensaje del 404? | `Empleado no encontrado` en los cinco endpoints con `{id}` | 3.3, CA-12, CA-16, CA-27, CA-40, CA-45 |
 | D-20 | ¿El detalle incluye contratos? | No | 3.1, CA-11 |
@@ -532,35 +618,42 @@ la petición. Los cuerpos se envían como texto JSON literal (sección 7).
 | D-24 | ¿Mayúsculas del email? | Se acepta la normalización de `EmailStr` (dominio en minúsculas); los tests usan minúsculas | RN-05 (sin CA propio) |
 | D-25 | ¿Nombre solo con espacios? | Se recorta; si queda vacío, 422; el límite se aplica tras recortar | RN-03, CA-07, CA-08 |
 | D-26 | ¿`fecha_inicio` futura? | Permitida | CA-39 |
-| D-27 | ¿Concurrencia y guardado atómico? | Exclusión mutua en cada escritura; temporal en la misma carpeta + `os.replace` | RN-15, RN-18, CA-42, CA-58 |
+| D-27 | ¿Concurrencia y guardado atómico? | Exclusión mutua en cada escritura (y en las lecturas, N-11); temporal en la misma carpeta + `os.replace` | RN-15, RN-18, CA-42, CA-58, CA-63 |
 | D-28 | ¿Ids no válidos en la ruta? | No numérico → 422; número inexistente (incluidos 0 y negativos) → 404 | Sección 5, CA-12, CA-13, CA-45 |
 | D-29 | ¿Números no finitos? | `salario_anual` finito: `NaN`, infinitos y `1e999` → 422 | 3.2, CA-53 |
-| D-30 | ¿500 por la entrada? | Nunca: `NaN` o infinito en cualquier campo → 422 con el formato habitual | RN-19, CA-53, CA-54 |
+| D-30 | ¿500 por la entrada? | Nunca: `NaN` o infinito en cualquier campo → 422 con el formato habitual; un cuerpo no UTF-8 → 422 (o 400 por defecto de FastAPI si se envía como JSON) (N-14) | RN-19, CA-53, CA-54, CA-64, CA-65 |
 | D-31 | ¿Test de la frontera de «vencido»? | Tests con el día fijado; el punto de sustitución es `storage.hoy()` (ver N-05) | RN-11, sección 7, CA-49 |
-| D-32 | ¿Fallo transitorio de `os.replace` en Windows? | Hasta 5 intentos con pausa creciente; si sigue fallando, se borra el temporal, se deshace el cambio y 500; otro `OSError` no se reintenta | RN-16, RN-17, CA-59–CA-61 |
+| D-32 | ¿Fallo transitorio de `os.replace` en Windows? | Hasta 5 intentos con pausa creciente; si sigue fallando, se borra el temporal, se deshace el cambio y 500; otro `OSError` no se reintenta; ningún `GET` ve el cambio deshecho (N-11) | RN-16, RN-17, RN-18, CA-59–CA-61, CA-63 |
 | D-33 | ¿Cadenas no representables en UTF-8? | Sustituto suelto en un campo de texto → 422, nunca 500, sin guardar; el manejador del 422 las convierte a texto representable | RN-19, RN-20, CA-55 |
 | D-34 | ¿Todo lo demás? | Comportamiento por defecto de FastAPI y Pydantic v2 | RN-21, RN-22, CA-33, CA-56 |
 
-### 10.2 Dudas nuevas (suposición tomada; pendientes de revisión humana)
+### 10.2 Dudas de la versión 1, resueltas por el humano (aplicadas en la versión 2)
+
+| N | Pregunta | Resolución del humano | Decisión aplicada |
+|---|---|---|---|
+| N-01 | En el `PUT`, ¿`"activo": null` es «no cambiar» o un error? | Confirmada | Equivale a no enviarlo: `activo` no cambia (RN-07, CA-25). |
+| N-02 | Si una petición tiene varios problemas, ¿qué error gana? | Confirmada | 422 → 404 → 409, el orden natural de FastAPI (RN-13). |
+| N-03 | ¿Mensaje del 409 por email repetido? (D-03 lo delega en el arquitecto) | Confirmada | `Ya existe un empleado con ese email` (M-409-EMAIL). |
+| N-04 | ¿Mensajes de los 422 de `fecha_fin`? | Confirmada | M-422-1 y M-422-2 (sección 3.3); Pydantic les antepone `Value error, `, así que los tests comprueban que el `msg` los **contiene**. |
+| N-05 | ¿Dónde se sustituye «hoy»? (D-31 lo delega) | Confirmada | En `storage.hoy()`, que **ya está en el esqueleto** con cuerpo `return date.today()`, para que los tests de CA-49 fallen en la fase roja por una aserción y no por `AttributeError` (sección 7). |
+| N-06 | D-32 dice «la API responde 500», sin mensaje. ¿Cuál? | Confirmada | `{"detail": "No se pudieron guardar los datos"}` (M-500), como respuesta controlada (no una excepción sin capturar). |
+| N-07 | D-32: ante otro `OSError`, ¿se deshace también el cambio y se borra el temporal? | Confirmada | Sí: `guardar()` lo propaga sin reintentar ni pausar, se borra el temporal, se deshace el cambio y se responde 500 M-500 (RN-16, RN-17, CA-61). |
+| N-08 | D-32: ¿cuánto duran las pausas «breves y crecientes»? | Confirmada | 0,05 s, 0,1 s, 0,2 s y 0,4 s (0,75 s en total), con `time.sleep` (RN-16). |
+| N-09 | Si un alta se deshace por un fallo de guardado, ¿su id se puede volver a asignar? | Confirmada | Sí: el id se calcula como máximo + 1 y ese alta nunca llegó a existir para el cliente (RN-01). |
+| N-10 | D-17: ¿qué es un fichero «corrupto»? ¿Qué excepción se lanza? | **Corregida** | Lo propuesto en la v1 (no es UTF-8, no es JSON, no tiene la forma `{"empleados": [...], "contratos": [...]}` o algún elemento no valida con su modelo de salida) **más** un fichero que rompe los invariantes de la API: ids de empleado repetidos, `id_contrato` repetidos, emails repetidos (sin distinguir mayúsculas, D-03) o contratos de un empleado que no existe. Mismo tratamiento (D-17): `RuntimeError` con `corrupto` y la ruta, sin sobrescribir el fichero. Aplicada en RN-14 y CA-62; sale de «Fuera de alcance». |
+| N-11 | D-27: ¿las lecturas también van en exclusión mutua? | **Corregida** | Sí: los `GET` también toman el cerrojo y devuelven copias hechas con el cerrojo tomado, para que un `GET` nunca vea un cambio que después se deshace (D-32). `CERROJO = threading.Lock()` se añade al esqueleto de `app/storage.py`, como `hoy()`, para que los tests lo sustituyan sin `raising=False`. Aplicada en RN-18, sección 7 y CA-63, que comprueba de forma determinista que la lectura espera al cerrojo y no ve el cambio deshecho. Que la respuesta se construya con copias no se puede comprobar por HTTP de forma determinista: queda como regla (RN-18). |
+| N-12 | D-27: ¿la exclusión mutua cubre varios procesos o *workers*? | Confirmada | No: un cerrojo dentro del proceso; varios procesos quedan fuera de alcance (RN-18, sección 9). El `README.md` documenta que la API está pensada para un solo proceso y que con varios *workers* no se garantiza la exclusión mutua. |
+| N-13 | ¿Un `DELETE` repetido o un `PUT` sin cambios reales escriben el fichero? | Confirmada | Sí: toda petición de escritura válida guarda, sin comprobar si algo cambió (RN-14). |
+| N-14 | D-30/D-33: ¿cómo se representan en el 422 los valores no serializables? | **Completada** | Lo propuesto en la v1 (`NaN` → `"NaN"`, infinito → `"Infinity"` / `"-Infinity"`, cadenas no codificables → escapes con `backslashreplace`, también en claves y en `msg`) **más** los valores `bytes`, que se decodifican como UTF-8 con `backslashreplace`: un cuerpo no UTF-8 enviado como `text/plain` o `application/octet-stream` da 422, no 500 (D-30). El mismo cuerpo enviado como `application/json` da 400 `{"detail": "There was an error parsing the body"}`, comportamiento por defecto de FastAPI (comprobado con FastAPI 0.165.2). Aplicada en 3.3 (M-400), sección 5, RN-19, CA-64 y CA-65. |
+| N-15 | D-30/D-33 dicen «cualquier campo del cuerpo». ¿Incluye campos desconocidos? | Confirmada | No: «campo» es un campo del modelo. Los desconocidos se ignoran (D-34) aunque traigan `NaN` o sustitutos, y el alta es válida (RN-21, CA-56). |
+| N-16 | ¿Falta alguna dependencia en `pyproject.toml`? | Confirmada | No: `threading`, `os`, `time`, `json` y `tempfile` son de la biblioteca estándar, y `httpx` (para `TestClient`) ya está en el grupo `dev`. |
+
+### 10.3 Dudas nuevas de la versión 2 (suposición tomada; pendientes de revisión humana)
 
 | N | Pregunta que haría | Suposición mientras tanto (la opción más simple) |
 |---|---|---|
-| N-01 | En el `PUT`, ¿`"activo": null` es «no cambiar» o un error? | Equivale a no enviarlo: `activo` no cambia (CA-25). |
-| N-02 | Si una petición tiene varios problemas, ¿qué error gana? | 422 → 404 → 409, el orden natural de FastAPI (RN-13). |
-| N-03 | ¿Mensaje del 409 por email repetido? (D-03 lo delega en el arquitecto) | `Ya existe un empleado con ese email`. |
-| N-04 | ¿Mensajes de los 422 de `fecha_fin`? | M-422-1 y M-422-2 (sección 3.3); Pydantic les antepone `Value error, `, así que los tests comprueban que el `msg` los **contiene**. |
-| N-05 | ¿Dónde se sustituye «hoy»? (D-31 lo delega) | En `storage.hoy()`, que **ya está en el esqueleto** con cuerpo `return date.today()`. Se añade al esqueleto pese a la regla de «nada más» del arquitecto porque, sin ella, los tests de CA-49 fallarían en la fase roja por `AttributeError` y no por una aserción. Va en `storage.py` porque es el módulo que los tests ya sustituyen (fichero y reloj). |
-| N-06 | D-32 dice «la API responde 500», sin mensaje. ¿Cuál? | `{"detail": "No se pudieron guardar los datos"}`, como respuesta controlada (no una excepción sin capturar), para que `TestClient` la reciba como 500. |
-| N-07 | D-32: ante otro `OSError`, «se propaga sin reintentar». ¿Se deshace también el cambio y se borra el temporal? | Sí: `guardar()` lo propaga sin reintentar ni pausar, se borra el temporal, se deshace el cambio y se responde el mismo 500 M-500 (CA-61). Así la memoria nunca queda distinta del disco. |
-| N-08 | D-32: ¿cuánto duran las pausas «breves y crecientes»? | 0,05 s, 0,1 s, 0,2 s y 0,4 s (se duplican; 0,75 s en total), con `time.sleep` (RN-16). |
-| N-09 | Si un alta se deshace por un fallo de guardado, ¿su id se puede volver a asignar? | Sí: el id se calcula como máximo + 1 y ese alta nunca llegó a existir para el cliente (recibió 500). |
-| N-10 | D-17: ¿qué es un fichero «corrupto»? ¿Qué excepción se lanza? | Corrupto = no se puede decodificar como UTF-8, no es JSON válido, no es un objeto con las claves `empleados` y `contratos` (ambas listas) o algún elemento no valida con su modelo de salida. Se lanza `RuntimeError` con `corrupto` y la ruta en el mensaje (CA-57). No se comprueba la coherencia interna (ids o emails repetidos, contratos de empleados inexistentes). |
-| N-11 | D-27: ¿las lecturas también van en exclusión mutua? | No: solo las escrituras; una lectura simultánea puede ver el estado anterior o el posterior a una escritura. |
-| N-12 | D-27: ¿la exclusión mutua cubre varios procesos o *workers*? | No: un cerrojo dentro del proceso (un solo proceso, como `fastapi dev`). Varios procesos quedan fuera de alcance. |
-| N-13 | ¿Un `DELETE` repetido o un `PUT` sin cambios reales escriben el fichero? | Sí: toda petición de escritura válida guarda, sin comprobar si algo cambió (más simple y uniforme). |
-| N-14 | D-30/D-33: ¿cómo se representan en el 422 los valores no serializables? | `NaN` → `"NaN"`, infinito → `"Infinity"` / `"-Infinity"`; cadenas no codificables → escapes `\uXXXX` (`backslashreplace`), también en claves y en `msg` (RN-19). |
-| N-15 | D-30/D-33 dicen «cualquier campo del cuerpo». ¿Incluye campos desconocidos? | No: «campo» es un campo del modelo. Los desconocidos se ignoran (D-34) aunque traigan `NaN` o sustitutos, y el alta es válida (CA-56). |
-| N-16 | ¿Falta alguna dependencia en `pyproject.toml`? | No: `threading`, `os`, `time`, `json` y `tempfile` son de la biblioteca estándar, y `httpx` (para `TestClient`) ya está en el grupo `dev`. |
+| N-17 | N-11: ¿`cargar()` y `guardar()` toman también el cerrojo? | No. `cargar()` se ejecuta en el lifespan, antes de atender peticiones, y `guardar()` siempre la llama un endpoint que ya tiene el cerrojo; como `threading.Lock` no es reentrante, tomarlo dentro de `guardar()` bloquearía la petición para siempre (RN-18). |
+| N-18 | N-10: ¿cuenta como corrupto un contrato del fichero que incumple las reglas de `fecha_fin` de D-01 (`temporal` o `prácticas` sin `fecha_fin`, o `fecha_fin < fecha_inicio`)? | No: solo los cuatro invariantes que enumera el humano en N-10 y la validación campo a campo del modelo de salida `Contrato`, que no repite las reglas cruzadas de D-01 (son de `ContratoCrear`). Sin CA propio. |
 
 ## 11. Trazabilidad con la rúbrica
 
@@ -573,4 +666,4 @@ la petición. Los cuerpos se envían como texto JSON literal (sección 7).
 | 3. Endpoints CRUD de empleados (POST 201, GET lista, GET por id con 404, PUT, DELETE) | POST: CA-01 ★, CA-02, CA-09 · GET lista: CA-18, CA-19 ★, CA-20, CA-21 · GET por id: CA-11, CA-12, CA-13 · PUT: CA-22–CA-29 · DELETE: CA-14–CA-17 |
 | 4. Endpoints de contratos (`POST` y `GET /empleados/{id}/contratos` con `vencidos=true`, contra un empleado real) | CA-30 ★, CA-40, CA-41, CA-43, CA-44, CA-45, CA-46, CA-47, CA-48, CA-49, CA-50 |
 | 5. Pruebas con pytest y TestClient (al menos 4, todas en verde) | ★ CA-01 → `test_alta_empleado_correcta` · ★ CA-05 → `test_alta_empleado_rechazada` · ★ CA-19 → `test_listado_filtra_por_cargo_y_activo` · ★ CA-30 → `test_registrar_contrato_empleado_existente` |
-| Sin criterio propio: persistencia que pide el enunciado y decisiones de robustez (D-17, D-27, D-29 a D-33) | CA-10, CA-42, CA-51, CA-52, CA-53, CA-54, CA-55, CA-56, CA-57, CA-58, CA-59, CA-60, CA-61 |
+| Sin criterio propio: persistencia que pide el enunciado y decisiones de robustez (D-17, D-27, D-29 a D-33) | CA-10, CA-42, CA-51, CA-52, CA-53, CA-54, CA-55, CA-56, CA-57, CA-58, CA-59, CA-60, CA-61, CA-62, CA-63, CA-64, CA-65 |

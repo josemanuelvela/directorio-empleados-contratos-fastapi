@@ -40,6 +40,10 @@ uv run fastapi dev        # con pip y el entorno activado: fastapi dev
 La API queda en http://127.0.0.1:8000 y su documentación interactiva (Swagger UI) en
 http://127.0.0.1:8000/docs.
 
+La API está pensada para ejecutarse en **un solo proceso**, como con `fastapi dev`: el cerrojo que
+protege los datos en memoria y el fichero es del proceso, así que con varios procesos o *workers*
+no se garantiza la exclusión mutua entre peticiones.
+
 ## Tests y calidad
 
 | Acción | Con uv | Con pip (entorno activado) |

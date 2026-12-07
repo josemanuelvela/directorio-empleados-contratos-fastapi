@@ -1,14 +1,15 @@
 # Tareas de implementación
 
-Derivadas de `docs/spec.md` (v1). Se implementan **en este orden**: cada tarea solo depende de las
+Derivadas de `docs/spec.md` (v2). Se implementan **en este orden**: cada tarea solo depende de las
 anteriores. «Hecho cuando» incluye siempre que los tests de las tareas anteriores sigan en verde.
 
 Notas comunes a todas las tareas:
 
 - Los endpoints se declaran con `def` (no `async def`): leen y escriben ficheros de forma bloqueante
-  y, desde T-11, usan un `threading.Lock`.
-- El código llama a `storage.RUTA_DATOS`, `storage.hoy()`, `os.replace` y `time.sleep` a través de
-  sus módulos (sección 7 de la spec); nunca con `from ... import` de esos nombres.
+  y, desde T-11, usan el `threading.Lock` `storage.CERROJO`.
+- El código llama a `storage.RUTA_DATOS`, `storage.hoy()`, `storage.CERROJO`, `os.replace` y
+  `time.sleep` a través de sus módulos (sección 7 de la spec); nunca con `from ... import` de esos
+  nombres. El cerrojo se toma siempre con `with storage.CERROJO:`.
 - Para que deshacer un cambio (T-12) sea sencillo, `PUT` y `DELETE` **sustituyen** el empleado en la
   lista por una copia nueva (`model_copy(update=...)`) en lugar de modificarlo en el sitio.
 
@@ -32,14 +33,18 @@ Notas comunes a todas las tareas:
 - **Qué:** implementar en `app/storage.py` los almacenes `empleados: list[Empleado]` y
   `contratos: list[Contrato]`; `cargar()`, que los vacía y rellena **en el sitio** desde
   `RUTA_DATOS` validando cada elemento con su modelo (fichero inexistente → almacenes vacíos;
-  fichero corrupto según N-10 → `RuntimeError` con `corrupto` y la ruta, sin tocar el fichero); y
-  `guardar()`, que escribe `{"empleados": [...], "contratos": [...]}` con `model_dump(mode="json")`,
-  `ensure_ascii=False` e `indent=2` en UTF-8, en un temporal de la misma carpeta (creándola si
-  falta) que sustituye al definitivo con `os.replace`. Registrar en `app/main.py` un lifespan que
-  llama a `cargar()` antes del `yield` (y nada después). `hoy()` ya existe: no se toca.
+  fichero corrupto según RN-14, incluidos los invariantes —ids de empleado, `id_contrato` o emails
+  repetidos, y contratos de un empleado que no existe— → `RuntimeError` con `corrupto` y la ruta,
+  sin tocar el fichero); y `guardar()`, que escribe
+  `{"empleados": [...], "contratos": [...]}` con `model_dump(mode="json")`, `ensure_ascii=False` e
+  `indent=2` en UTF-8, en un temporal de la misma carpeta (creándola si falta) que sustituye al
+  definitivo con `os.replace`. Ni `cargar()` ni `guardar()` toman el cerrojo (RN-18). Registrar en
+  `app/main.py` un lifespan que llama a `cargar()` antes del `yield` (y nada después). `hoy()` y
+  `CERROJO` ya existen: no se tocan.
 - **Ficheros:** `app/storage.py`, `app/main.py`.
-- **Criterios:** CA-57.
-- **Hecho cuando:** pasa el test de CA-57 y `mypy app` y `ruff check app` no dan errores.
+- **Criterios:** CA-57, CA-62.
+- **Hecho cuando:** pasan los tests de CA-57 y CA-62, y `mypy app` y `ruff check app` no dan
+  errores.
 
 ## T-03. Alta y listado básico de empleados
 
@@ -109,21 +114,25 @@ Notas comunes a todas las tareas:
 - **Qué:** registrar en `app/main.py` un manejador propio de `RequestValidationError` que devuelve
   422 con el formato habitual de FastAPI, saneando recursivamente los errores según RN-19 (`float`
   no finitos a texto; cadenas no codificables en UTF-8, también claves y `msg`, con
-  `backslashreplace`), y asegurar en `app/models.py` que `nombre` y `email` rechazan con 422 las
-  cadenas no codificables en UTF-8 (RN-20).
+  `backslashreplace`; valores `bytes` decodificados como UTF-8 con `backslashreplace`), y asegurar
+  en `app/models.py` que `nombre` y `email` rechazan con 422 las cadenas no codificables en UTF-8
+  (RN-20). El 400 M-400 de un cuerpo `application/json` no UTF-8 lo da FastAPI por defecto: no se
+  programa, solo se comprueba (CA-65).
 - **Ficheros:** `app/main.py`, `app/models.py`.
-- **Criterios:** CA-53, CA-54, CA-55, CA-56.
-- **Hecho cuando:** pasan los tests de CA-53 a CA-56.
+- **Criterios:** CA-53, CA-54, CA-55, CA-56, CA-64, CA-65.
+- **Hecho cuando:** pasan los tests de CA-53 a CA-56, CA-64 y CA-65.
 
-## T-11. Exclusión mutua en las escrituras
+## T-11. Exclusión mutua en escrituras y lecturas
 
-- **Qué:** definir en `app/storage.py` un único `threading.Lock` y ejecutar dentro de él cada
-  operación de escritura completa de los cuatro endpoints que escriben: las comprobaciones que
-  dependen del estado (existencia, empleado activo, email libre, siguiente id), el cambio en
-  memoria y `guardar()` (RN-18).
-- **Ficheros:** `app/storage.py`, `app/routers/empleados.py`, `app/routers/contratos.py`.
-- **Criterios:** CA-58.
-- **Hecho cuando:** pasa el test de CA-58.
+- **Qué:** con el cerrojo `storage.CERROJO` que ya define el esqueleto, ejecutar dentro de
+  `with storage.CERROJO:` cada operación de escritura completa de los cuatro endpoints que escriben
+  (las comprobaciones que dependen del estado —existencia, empleado activo, email libre, siguiente
+  id—, el cambio en memoria y `guardar()`) y todo lo que consultan los tres `GET` (existencia,
+  filtros y orden), que construyen su respuesta con copias de los modelos hechas dentro del cerrojo
+  (RN-18). El cerrojo se toma una sola vez por petición.
+- **Ficheros:** `app/routers/empleados.py`, `app/routers/contratos.py`.
+- **Criterios:** CA-58. Prepara CA-63, que necesita la vuelta atrás de T-12 y se comprueba allí.
+- **Hecho cuando:** pasa el test de CA-58 y los siete endpoints usan `with storage.CERROJO:`.
 
 ## T-12. Reintentos del guardado y vuelta atrás
 
@@ -131,17 +140,18 @@ Notas comunes a todas las tareas:
   con pausas `time.sleep` de 0,05, 0,1, 0,2 y 0,4 s; ante cualquier fallo (agotados los intentos u
   otro `OSError`, que no se reintenta), borrar el temporal y propagar la excepción. En los cuatro
   endpoints que escriben, si `guardar()` falla, deshacer el cambio en memoria dentro del cerrojo y
-  responder 500 M-500 de forma controlada (`HTTPException`), según RN-16 y RN-17.
+  responder 500 M-500 de forma controlada (`HTTPException`), según RN-16 y RN-17. Con T-11, un
+  `GET` simultáneo espera al cerrojo y no ve el cambio deshecho (RN-18).
 - **Ficheros:** `app/storage.py`, `app/routers/empleados.py`, `app/routers/contratos.py`.
-- **Criterios:** CA-59, CA-60, CA-61.
-- **Hecho cuando:** pasan los tests de CA-59 a CA-61.
+- **Criterios:** CA-59, CA-60, CA-61, CA-63.
+- **Hecho cuando:** pasan los tests de CA-59 a CA-61 y CA-63.
 
 ## T-13. Cierre: suite completa y calidad
 
 - **Qué:** ejecutar la suite completa, `mypy` y Ruff sobre `app/` y corregir lo que indiquen, sin
   `# type: ignore` ni `# noqa`.
 - **Ficheros:** los de `app/` que haga falta corregir.
-- **Criterios:** CA-01 a CA-61 (todos).
+- **Criterios:** CA-01 a CA-65 (todos).
 - **Hecho cuando:** 100 % de los tests en verde, y `mypy app`, `ruff check .` y
   `ruff format --check .` sin errores; `git status` muestra que los tests no han creado
   `app/db/empleados.json`.

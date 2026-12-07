@@ -1,9 +1,12 @@
 """Carga y guardado de los datos de la API en app/db/empleados.json."""
 
+import threading
 from datetime import date
 from pathlib import Path
 
 RUTA_DATOS = Path(__file__).resolve().parent / "db" / "empleados.json"
+
+CERROJO = threading.Lock()
 
 
 def cargar() -> None:
