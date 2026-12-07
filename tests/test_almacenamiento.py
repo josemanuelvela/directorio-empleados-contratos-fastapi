@@ -281,13 +281,13 @@ def test_otro_oserror_no_se_reintenta(
 ) -> None:
     # CA-61
     fallo = FalloDeDisco(fallos=None, error=OSError)
-    fallo.instalar(monkeypatch)
-    respuesta = crear_empleado(client)
+    with monkeypatch.context() as parche:
+        fallo.instalar(parche)
+        respuesta = crear_empleado(client)
     assert respuesta.status_code == 500
     assert respuesta.json() == MENSAJE_500
     assert fallo.llamadas == 1
     assert fallo.pausas == []
-    monkeypatch.undo()
     assert client.get("/empleados").json() == []
     assert nombres_carpeta() == []
 
